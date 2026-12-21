@@ -1,0 +1,185 @@
+<mujoco model="quadrotor_m4">
+  <compiler angle="radian" coordinate="local" inertiafromgeom="false"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="RK4" density="1.225" viscosity="1.8e-5"/>
+
+  <statistic center="0 0 1" extent="100"/>
+
+  <!-- zfar=15*100=1500m, fog smoothly fades horizon from 600m to 1400m -->
+  <visual>
+    <headlight diffuse="0.65 0.65 0.65" ambient="0.38 0.42 0.46" specular="0.12 0.12 0.12"/>
+    <rgba haze="0.78 0.85 0.92 1"/>
+    <global azimuth="135" elevation="-22"/>
+    <map znear="0.002" zfar="15.0" fogstart="6.0" fogend="14.0"/>
+    <quality offsamples="0" shadowsize="0"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.45 0.65 0.88" rgb2="0.85 0.90 0.95" width="512" height="512"/>
+    <texture name="grid" type="2d" builtin="checker" width="256" height="256" rgb1="0.28 0.34 0.40" rgb2="0.34 0.40 0.47"/>
+    <!-- texuniform="true" uses repeats-per-meter: 0.25 => 2m x 2m crisp checker squares -->
+    <material name="grid_mat" texture="grid" texrepeat="0.25 0.25" texuniform="true" reflectance="0.0" specular="0.0" shininess="0.0"/>
+
+    <!-- Drone materials -->
+    <material name="body_mat" rgba="0.12 0.14 0.18 1" shininess="0.6" specular="0.5"/>
+    <material name="arm_mat" rgba="0.22 0.25 0.30 1" shininess="0.4"/>
+    <material name="front_mat" rgba="0.95 0.32 0.15 1" shininess="0.6"/>
+    <material name="rear_mat" rgba="0.20 0.65 0.95 1" shininess="0.6"/>
+    <material name="prop_cw_mat" rgba="0.15 0.85 0.55 0.65"/>
+    <material name="prop_ccw_mat" rgba="0.95 0.70 0.15 0.65"/>
+
+    <!-- Arena & landmark materials -->
+    <material name="gate_orange" rgba="0.96 0.46 0.12 1" specular="0.15" shininess="0.3"/>
+    <material name="gate_yellow" rgba="0.96 0.78 0.14 1" specular="0.15" shininess="0.3"/>
+    <material name="tower_mat" rgba="0.36 0.42 0.50 1" specular="0.05" shininess="0.1"/>
+    <material name="tower_cap" rgba="0.92 0.28 0.20 1" specular="0.1" shininess="0.2"/>
+    <material name="fence_mat" rgba="0.52 0.58 0.64 1" specular="0.0" shininess="0.0"/>
+    <material name="bldg_slate" rgba="0.42 0.48 0.55 1" specular="0.0" shininess="0.0"/>
+    <material name="bldg_terra" rgba="0.66 0.42 0.36 1" specular="0.0" shininess="0.0"/>
+    <material name="bldg_sage" rgba="0.44 0.58 0.48 1" specular="0.0" shininess="0.0"/>
+    <material name="bldg_steel" rgba="0.38 0.52 0.64 1" specular="0.0" shininess="0.0"/>
+    <material name="bldg_sand" rgba="0.72 0.66 0.54 1" specular="0.0" shininess="0.0"/>
+  </asset>
+
+  <worldbody>
+    <light pos="40 40 80" dir="-0.35 -0.35 -1" diffuse="0.90 0.90 0.86" specular="0.25 0.25 0.25" castshadow="false"/>
+    <light pos="-50 -50 60" dir="0.35 0.35 -1" diffuse="0.40 0.45 0.52" specular="0.0 0.0 0.0" castshadow="false"/>
+
+    <!-- Vast 4km x 4km ground plane -->
+    <geom name="floor" type="plane" size="2000 2000 0.1" material="grid_mat" condim="3" friction="1 0.005 0.0001"/>
+
+    <!-- Center landing pad marker -->
+    <geom name="home_pad" type="cylinder" size="1.2 0.005" pos="0 0 0.005" rgba="0.95 0.78 0.20 0.95" contype="0" conaffinity="0"/>
+
+    <!-- ==================== PERIMETER FENCE (150m x 150m arena) ==================== -->
+    <geom name="fence_n" type="box" size="75 0.35 0.9" pos="0 75 0.9" material="fence_mat" contype="1" conaffinity="1"/>
+    <geom name="fence_s" type="box" size="75 0.35 0.9" pos="0 -75 0.9" material="fence_mat" contype="1" conaffinity="1"/>
+    <geom name="fence_e" type="box" size="0.35 75 0.9" pos="75 0 0.9" material="fence_mat" contype="1" conaffinity="1"/>
+    <geom name="fence_w" type="box" size="0.35 75 0.9" pos="-75 0 0.9" material="fence_mat" contype="1" conaffinity="1"/>
+
+    <!-- ==================== 4 CORNER LANDMARK TOWERS ==================== -->
+    <geom name="tower_ne" type="cylinder" size="2.2 14" pos="72 72 14" material="tower_mat" contype="1" conaffinity="1"/>
+    <geom name="tower_ne_cap" type="cylinder" size="2.6 1.2" pos="72 72 29.2" material="tower_cap" contype="1" conaffinity="1"/>
+    <geom name="tower_nw" type="cylinder" size="2.2 14" pos="-72 72 14" material="tower_mat" contype="1" conaffinity="1"/>
+    <geom name="tower_nw_cap" type="cylinder" size="2.6 1.2" pos="-72 72 29.2" material="tower_cap" contype="1" conaffinity="1"/>
+    <geom name="tower_se" type="cylinder" size="2.2 14" pos="72 -72 14" material="tower_mat" contype="1" conaffinity="1"/>
+    <geom name="tower_se_cap" type="cylinder" size="2.6 1.2" pos="72 -72 29.2" material="tower_cap" contype="1" conaffinity="1"/>
+    <geom name="tower_sw" type="cylinder" size="2.2 14" pos="-72 -72 14" material="tower_mat" contype="1" conaffinity="1"/>
+    <geom name="tower_sw_cap" type="cylinder" size="2.6 1.2" pos="-72 -72 29.2" material="tower_cap" contype="1" conaffinity="1"/>
+
+    <!-- ==================== 5 FLY-THROUGH GATES / ARCHES ==================== -->
+    <!-- Gate 1: straight ahead from spawn (+x) -->
+    <geom name="gate1_l" type="box" size="0.25 0.25 2.4" pos="10 2.6 2.4" material="gate_orange" contype="1" conaffinity="1"/>
+    <geom name="gate1_r" type="box" size="0.25 0.25 2.4" pos="10 -2.6 2.4" material="gate_orange" contype="1" conaffinity="1"/>
+    <geom name="gate1_top" type="box" size="0.3 2.85 0.3" pos="10 0 4.9" material="gate_yellow" contype="1" conaffinity="1"/>
+
+    <!-- Gate 2: downrange right-offset (+x) -->
+    <geom name="gate2_l" type="box" size="0.25 0.25 2.6" pos="26 6.8 2.6" material="gate_orange" contype="1" conaffinity="1"/>
+    <geom name="gate2_r" type="box" size="0.25 0.25 2.6" pos="26 1.2 2.6" material="gate_orange" contype="1" conaffinity="1"/>
+    <geom name="gate2_top" type="box" size="0.3 3.05 0.3" pos="26 4.0 5.3" material="gate_yellow" contype="1" conaffinity="1"/>
+
+    <!-- Gate 3: north turn (facing y) -->
+    <geom name="gate3_l" type="box" size="0.25 0.25 2.4" pos="9.4 20 2.4" material="gate_yellow" contype="1" conaffinity="1"/>
+    <geom name="gate3_r" type="box" size="0.25 0.25 2.4" pos="14.6 20 2.4" material="gate_yellow" contype="1" conaffinity="1"/>
+    <geom name="gate3_top" type="box" size="2.85 0.3 0.3" pos="12 20 4.9" material="gate_orange" contype="1" conaffinity="1"/>
+
+    <!-- Gate 4: south turn (facing y) -->
+    <geom name="gate4_l" type="box" size="0.25 0.25 2.8" pos="15.2 -20 2.8" material="gate_orange" contype="1" conaffinity="1"/>
+    <geom name="gate4_r" type="box" size="0.25 0.25 2.8" pos="20.8 -20 2.8" material="gate_orange" contype="1" conaffinity="1"/>
+    <geom name="gate4_top" type="box" size="3.05 0.3 0.3" pos="18 -20 5.7" material="gate_yellow" contype="1" conaffinity="1"/>
+
+    <!-- Gate 5: west return straight (-x) -->
+    <geom name="gate5_l" type="box" size="0.25 0.25 2.5" pos="-18 2.8 2.5" material="gate_yellow" contype="1" conaffinity="1"/>
+    <geom name="gate5_r" type="box" size="0.25 0.25 2.5" pos="-18 -2.8 2.5" material="gate_yellow" contype="1" conaffinity="1"/>
+    <geom name="gate5_top" type="box" size="0.3 3.05 0.3" pos="-18 0 5.1" material="gate_orange" contype="1" conaffinity="1"/>
+
+    <!-- ==================== BUILDINGS, BLOCKS & PILLARS (22 geoms) ==================== -->
+    <!-- Inner ring reference pillars -->
+    <geom name="pillar_1" type="cylinder" size="0.9 3.5" pos="6 10 3.5" material="bldg_terra" contype="1" conaffinity="1"/>
+    <geom name="pillar_2" type="cylinder" size="0.9 4.5" pos="6 -10 4.5" material="bldg_steel" contype="1" conaffinity="1"/>
+    <geom name="pillar_3" type="cylinder" size="1.0 3.0" pos="-8 11 3.0" material="bldg_sage" contype="1" conaffinity="1"/>
+    <geom name="pillar_4" type="cylinder" size="1.0 4.0" pos="-8 -11 4.0" material="bldg_sand" contype="1" conaffinity="1"/>
+
+    <!-- Northeast quadrant -->
+    <geom name="bldg_ne1" type="box" size="3.5 3.5 6.0" pos="36 22 6.0" material="bldg_slate" contype="1" conaffinity="1"/>
+    <geom name="bldg_ne2" type="box" size="4.5 2.8 9.0" pos="48 40 9.0" material="bldg_steel" contype="1" conaffinity="1"/>
+    <geom name="bldg_ne3" type="cylinder" size="2.4 7.5" pos="28 46 7.5" material="bldg_terra" contype="1" conaffinity="1"/>
+    <geom name="bldg_ne4" type="box" size="5.0 4.0 4.0" pos="56 14 4.0" material="bldg_sand" contype="1" conaffinity="1"/>
+
+    <!-- Northwest quadrant -->
+    <geom name="bldg_nw1" type="box" size="4.0 4.0 7.0" pos="-34 26 7.0" material="bldg_sage" contype="1" conaffinity="1"/>
+    <geom name="bldg_nw2" type="box" size="3.0 5.5 11.0" pos="-50 44 11.0" material="bldg_slate" contype="1" conaffinity="1"/>
+    <geom name="bldg_nw3" type="cylinder" size="2.6 5.5" pos="-24 52 5.5" material="bldg_steel" contype="1" conaffinity="1"/>
+    <geom name="bldg_nw4" type="box" size="3.8 3.2 4.5" pos="-54 12 4.5" material="bldg_terra" contype="1" conaffinity="1"/>
+
+    <!-- Southeast quadrant -->
+    <geom name="bldg_se1" type="box" size="4.2 3.4 8.0" pos="38 -26 8.0" material="bldg_sand" contype="1" conaffinity="1"/>
+    <geom name="bldg_se2" type="box" size="3.2 3.2 12.0" pos="52 -46 12.0" material="bldg_terra" contype="1" conaffinity="1"/>
+    <geom name="bldg_se3" type="cylinder" size="2.2 6.0" pos="26 -50 6.0" material="bldg_sage" contype="1" conaffinity="1"/>
+    <geom name="bldg_se4" type="box" size="5.0 2.5 5.0" pos="56 -14 5.0" material="bldg_slate" contype="1" conaffinity="1"/>
+
+    <!-- Southwest quadrant -->
+    <geom name="bldg_sw1" type="box" size="3.6 4.8 6.5" pos="-34 -24 6.5" material="bldg_steel" contype="1" conaffinity="1"/>
+    <geom name="bldg_sw2" type="box" size="4.4 4.4 10.5" pos="-48 -46 10.5" material="bldg_sand" contype="1" conaffinity="1"/>
+    <geom name="bldg_sw3" type="cylinder" size="2.5 8.0" pos="-22 -50 8.0" material="bldg_terra" contype="1" conaffinity="1"/>
+    <geom name="bldg_sw4" type="box" size="3.5 3.5 4.8" pos="-56 -12 4.8" material="bldg_sage" contype="1" conaffinity="1"/>
+
+    <!-- Far axis landmarks -->
+    <geom name="bldg_n_axis" type="box" size="6.0 2.5 5.5" pos="0 56 5.5" material="bldg_slate" contype="1" conaffinity="1"/>
+    <geom name="bldg_s_axis" type="box" size="5.5 2.5 6.5" pos="0 -56 6.5" material="bldg_steel" contype="1" conaffinity="1"/>
+
+    <!-- ==================== QUADROTOR DRONE (1.00 kg) ==================== -->
+    <body name="drone" pos="0 0 1.5">
+      <freejoint name="root"/>
+      <inertial pos="0 0 0" mass="1.0" diaginertia="0.012 0.012 0.022"/>
+
+      <camera name="chase" pos="-3.0 0.0 1.1" xyaxes="0 -1 0 0.32 0 0.95" mode="trackcom" fovy="58"/>
+      <camera name="overhead" pos="0 0 6.5" xyaxes="1 0 0 0 1 0" mode="trackcom" fovy="60"/>
+
+      <!-- Central chassis -->
+      <geom name="chassis" type="box" size="0.11 0.08 0.032" material="body_mat"/>
+      <geom name="nose_marker" type="box" size="0.035 0.04 0.015" pos="0.125 0 0.01" material="front_mat" contype="0" conaffinity="0"/>
+      <geom name="tail_marker" type="box" size="0.025 0.035 0.012" pos="-0.12 0 0.01" material="rear_mat" contype="0" conaffinity="0"/>
+
+      <!-- Landing skids -->
+      <geom name="skid_l" type="capsule" fromto="-0.13 0.09 -0.08 0.13 0.09 -0.08" size="0.008" material="arm_mat"/>
+      <geom name="skid_r" type="capsule" fromto="-0.13 -0.09 -0.08 0.13 -0.09 -0.08" size="0.008" material="arm_mat"/>
+      <geom name="strut_fl" type="capsule" fromto="0.07 0.06 -0.02 0.07 0.09 -0.08" size="0.006" material="arm_mat"/>
+      <geom name="strut_rl" type="capsule" fromto="-0.07 0.06 -0.02 -0.07 0.09 -0.08" size="0.006" material="arm_mat"/>
+      <geom name="strut_fr" type="capsule" fromto="0.07 -0.06 -0.02 0.07 -0.09 -0.08" size="0.006" material="arm_mat"/>
+      <geom name="strut_rr" type="capsule" fromto="-0.07 -0.06 -0.02 -0.07 -0.09 -0.08" size="0.006" material="arm_mat"/>
+
+      <!-- X-configuration arms (arm offsets: +-0.16 in x, +-0.16 in y) -->
+      <geom name="arm_fl" type="capsule" fromto="0 0 0 0.16 0.16 0" size="0.011" material="front_mat"/>
+      <geom name="arm_fr" type="capsule" fromto="0 0 0 0.16 -0.16 0" size="0.011" material="front_mat"/>
+      <geom name="arm_rl" type="capsule" fromto="0 0 0 -0.16 0.16 0" size="0.011" material="rear_mat"/>
+      <geom name="arm_rr" type="capsule" fromto="0 0 0 -0.16 -0.16 0" size="0.011" material="rear_mat"/>
+
+      <!-- Motor housings & rotor discs -->
+      <geom name="hub_fl" type="cylinder" pos="0.16 0.16 0.015" size="0.022 0.015" material="body_mat" contype="0" conaffinity="0"/>
+      <geom name="prop_fl" type="cylinder" pos="0.16 0.16 0.032" size="0.095 0.003" material="prop_cw_mat" contype="0" conaffinity="0"/>
+      <site name="motor_fl" pos="0.16 0.16 0.02" size="0.01" rgba="1 0 0 0"/>
+
+      <geom name="hub_fr" type="cylinder" pos="0.16 -0.16 0.015" size="0.022 0.015" material="body_mat" contype="0" conaffinity="0"/>
+      <geom name="prop_fr" type="cylinder" pos="0.16 -0.16 0.032" size="0.095 0.003" material="prop_ccw_mat" contype="0" conaffinity="0"/>
+      <site name="motor_fr" pos="0.16 -0.16 0.02" size="0.01" rgba="1 0 0 0"/>
+
+      <geom name="hub_rl" type="cylinder" pos="-0.16 0.16 0.015" size="0.022 0.015" material="body_mat" contype="0" conaffinity="0"/>
+      <geom name="prop_rl" type="cylinder" pos="-0.16 0.16 0.032" size="0.095 0.003" material="prop_ccw_mat" contype="0" conaffinity="0"/>
+      <site name="motor_rl" pos="-0.16 0.16 0.02" size="0.01" rgba="1 0 0 0"/>
+
+      <geom name="hub_rr" type="cylinder" pos="-0.16 -0.16 0.015" size="0.022 0.015" material="body_mat" contype="0" conaffinity="0"/>
+      <geom name="prop_rr" type="cylinder" pos="-0.16 -0.16 0.032" size="0.095 0.003" material="prop_cw_mat" contype="0" conaffinity="0"/>
+      <site name="motor_rr" pos="-0.16 -0.16 0.02" size="0.01" rgba="1 0 0 0"/>
+
+      <!-- IMU site -->
+      <site name="imu" pos="0 0 0" size="0.005" rgba="0 1 0 0"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <motor name="thrust_fl" site="motor_fl" gear="0 0 1 0 0 0.02" ctrllimited="true" ctrlrange="0 8.0"/>
+    <motor name="thrust_fr" site="motor_fr" gear="0 0 1 0 0 -0.02" ctrllimited="true" ctrlrange="0 8.0"/>
+    <motor name="thrust_rl" site="motor_rl" gear="0 0 1 0 0 -0.02" ctrllimited="true" ctrlrange="0 8.0"/>
+    <motor name="thrust_rr" site="motor_rr" gear="0 0 1 0 0 0.02" ctrllimited="true" ctrlrange="0 8.0"/>
+  </actuator>
+</mujoco>

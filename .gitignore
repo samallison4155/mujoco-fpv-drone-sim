@@ -1,0 +1,15 @@
+# Virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Recorded flight data & trained checkpoints
+flight_data.npz
+drone_policy.pt
+recordings/
+checkpoints/
+
+# macOS metadata
+.DS_Store
