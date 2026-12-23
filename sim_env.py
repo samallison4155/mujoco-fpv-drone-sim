@@ -13,22 +13,10 @@ import mujoco
 import numpy as np
 
 from controller import CascadingPIDController, quat_to_euler
+from course import GateCourse
 from policy import NeuralPolicy
 
 DEFAULT_XML = Path(__file__).resolve().parent / "drone.xml"
-
-# Default waypoint loop threading the arena's fly-through gates
-ARENA_WAYPOINTS = np.array(
-    [
-        [10.0, 0.0, 2.2],    # Gate 1
-        [26.0, 4.0, 2.4],    # Gate 2
-        [12.0, 20.0, 2.2],   # Gate 3
-        [-18.0, 0.0, 2.3],   # Gate 5
-        [18.0, -20.0, 2.4],  # Gate 4
-        [0.0, 0.0, 1.5],     # Home pad
-    ],
-    dtype=np.float64,
-)
 
 
 class DroneSimEnv:
@@ -53,8 +41,7 @@ class DroneSimEnv:
         self.policy = NeuralPolicy(obs_dim=18, act_dim=4, weights_path=weights_path, mode="figure8", device=device)
 
         self._obstacles_xy, self._obstacles_r = self._extract_static_obstacles()
-        self.waypoints = ARENA_WAYPOINTS.copy()
-        self.wp_idx = 0
+        self.course = GateCourse(self.model)
 
         self.mode = "MANUAL"  # "MANUAL" or "NEURAL"
         self.neural_start_time = 0.0
@@ -69,7 +56,7 @@ class DroneSimEnv:
             if self.model.geom_bodyid[geom_id] != 0:
                 continue  # skip drone body geoms
             name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, geom_id) or ""
-            if name.startswith(skip_prefixes):
+            if name.startswith(skip_prefixes) or name.endswith("_panel"):
                 continue
             pos = self.model.geom_pos[geom_id]
             size = self.model.geom_size[geom_id]
@@ -86,7 +73,7 @@ class DroneSimEnv:
         return np.asarray(centers, dtype=np.float64), np.asarray(radii, dtype=np.float64)
 
     def reset(self, hover_alt: float | None = None) -> np.ndarray:
-        """Reset drone cleanly to hover altitude with zero velocity."""
+        """Reset drone cleanly to start line hover altitude with zero velocity."""
         if hover_alt is not None:
             self.hover_alt = float(hover_alt)
         mujoco.mj_resetData(self.model, self.data)
@@ -94,8 +81,8 @@ class DroneSimEnv:
         self.data.qpos[3:7] = [1.0, 0.0, 0.0, 0.0]
         self.data.qvel[:] = 0.0
         self.controller.reset(target_z=self.hover_alt)
-        self.wp_idx = 0
         mujoco.mj_forward(self.model, self.data)
+        self.course.reset(start_time=float(self.data.time))
         self.neural_start_time = float(self.data.time)
         return self.get_observation()
 
@@ -155,15 +142,10 @@ class DroneSimEnv:
         else:
             obs_dx, obs_dy, obs_dist = 50.0, 0.0, 50.0
 
-        # Active target waypoint (advances automatically within 2.5m)
-        wp = self.waypoints[self.wp_idx]
+        # Active gate waypoint from the 6-gate S-curve course
+        wp = self.course.active_waypoint
         wp_delta_w = wp - pos
         wp_dist = float(np.linalg.norm(wp_delta_w))
-        if wp_dist < 2.5:
-            self.wp_idx = (self.wp_idx + 1) % len(self.waypoints)
-            wp = self.waypoints[self.wp_idx]
-            wp_delta_w = wp - pos
-            wp_dist = float(np.linalg.norm(wp_delta_w))
 
         wp_dx = cy * wp_delta_w[0] + sy * wp_delta_w[1]
         wp_dy = -sy * wp_delta_w[0] + cy * wp_delta_w[1]
@@ -194,11 +176,11 @@ class DroneSimEnv:
             dtype=np.float32,
         )
 
-    def get_neural_command(self) -> np.ndarray:
-        """Query the PyTorch MLP policy for a safe high-level velocity command."""
+    def get_neural_command(self, fpv_image: np.ndarray | None = None) -> np.ndarray:
+        """Query the PyTorch policy (vision+IMU or state MLP) for a safe velocity command."""
         obs = self.get_observation()
         t_rel = float(self.data.time) - self.neural_start_time
-        return self.policy.predict(obs, t_rel)
+        return self.policy.predict(obs, t_rel, fpv_image=fpv_image)
 
     def step(self, cmd: np.ndarray, frame: str = "body_yaw") -> np.ndarray:
         """Advance simulation by one MuJoCo physics step using the PID controller."""

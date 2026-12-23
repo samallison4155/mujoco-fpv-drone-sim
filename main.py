@@ -1,23 +1,20 @@
-"""Interactive 3D quadrotor drone simulator using MuJoCo passive viewer.
+"""Interactive 3D quadrotor simulator with gate course, visual perturbations,
+Behavioral Cloning recording (--record / --append + 64x64 FPV), and CSV trial logging.
 
 Controls:
-  W / S          : Forward / Backward velocity (body-yaw frame)
-  A / D          : Left / Right velocity (body-yaw frame)
-  Up / Down      : Climb / Descend velocity
-  Left / Right   : Yaw Left / Right rate
+  I/K or W/S     : Forward / Backward (I/J/K/L avoid MuJoCo viewer hotkeys)
+  J/L or A/D     : Left / Right
+  Up / Down      : Climb / Descend
+  Left / Right   : Yaw Left / Right
   Spacebar       : Toggle MANUAL <-> NEURAL (autonomous) mode
-  R              : Reset drone to 1.5m hover
-  Esc / Close    : Quit simulator
-
-Usage:
-  python main.py
-  python main.py --record
-  python main.py --weights checkpoints/policy.pt
+  P              : Toggle visual perturbation (smoke / color shift) manually
+  R              : Reset drone to start line (and start new timed trial in --trial mode)
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import threading
 import time
 from datetime import datetime
@@ -28,19 +25,72 @@ import mujoco.viewer
 import numpy as np
 from pynput import keyboard
 
+from perturbations import VisualPerturbationManager
 from sim_env import DroneSimEnv
+
+RESULTS_CSV = Path(__file__).resolve().parent / "experiment_results.csv"
+CSV_HEADERS = [
+    "timestamp",
+    "pilot_type",
+    "condition",
+    "effective_condition",
+    "status",
+    "gates_cleared",
+    "completion_time_s",
+    "collision_count",
+    "mean_action_jerk",
+]
+
+
+def log_trial_result(
+    pilot_type: str,
+    condition: str,
+    effective_condition: str,
+    status: str,
+    gates_cleared: int,
+    completion_time_s: float,
+    collision_count: int,
+    mean_action_jerk: float,
+    csv_path: Path = RESULTS_CSV,
+) -> None:
+    """Append one trial outcome row to experiment_results.csv."""
+    write_header = not csv_path.exists()
+    with csv_path.open("a", newline="") as f:
+        writer = csv.writer(f)
+        if write_header:
+            writer.writerow(CSV_HEADERS)
+        writer.writerow(
+            [
+                datetime.now().isoformat(timespec="seconds"),
+                pilot_type,
+                condition,
+                effective_condition,
+                status,
+                gates_cleared,
+                f"{completion_time_s:.3f}",
+                collision_count,
+                f"{mean_action_jerk:.3f}",
+            ]
+        )
+    print(
+        f"\n>>> TRIAL {status} | pilot={pilot_type} | cond={effective_condition} | "
+        f"gates={gates_cleared}/6 | time={completion_time_s:.2f}s | "
+        f"collisions={collision_count} | jerk={mean_action_jerk:.2f} -> saved to {csv_path.name} <<<",
+        flush=True,
+    )
 
 
 class KeyboardController:
-    """Thread-safe key-hold tracker outputting [target_vx, target_vy, target_vz, yaw_rate]."""
+    """Thread-safe non-blocking key-hold tracker."""
 
     def __init__(self, env: DroneSimEnv) -> None:
         self.env = env
         self.lock = threading.Lock()
         self.pressed: set[str] = set()
         self.reset_requested = False
+        self.perturb_toggle_requested = False
 
-        self.v_xy = 3.0      # m/s (snappy manual response)
+        self.v_xy = 3.0      # m/s
         self.v_z = 1.8       # m/s
         self.yaw_rate = 2.0  # rad/s
 
@@ -84,6 +134,8 @@ class KeyboardController:
                 print(f"\n>>> MODE SWITCHED TO: {mode} <<<", flush=True)
             elif is_fresh and name == "r":
                 self.reset_requested = True
+            elif is_fresh and name == "p":
+                self.perturb_toggle_requested = True
 
     def _on_release(self, key: keyboard.Key | keyboard.KeyCode) -> None:
         name = self._key_name(key)
@@ -99,10 +151,16 @@ class KeyboardController:
                 return True
             return False
 
+    def consume_perturb_toggle(self) -> bool:
+        with self.lock:
+            if self.perturb_toggle_requested:
+                self.perturb_toggle_requested = False
+                return True
+            return False
+
     def get_command(self) -> np.ndarray:
         with self.lock:
             keys = self.pressed
-            # Support both W/A/S/D and conflict-free I/J/K/L
             fwd = 1.0 if ("w" in keys or "i" in keys) else 0.0
             back = 1.0 if ("s" in keys or "k" in keys) else 0.0
             left = 1.0 if ("a" in keys or "j" in keys) else 0.0
@@ -120,58 +178,133 @@ class KeyboardController:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="M4 Mac Neural Drone Simulator")
-    parser.add_argument("--record", action="store_true", help="Record (state, action) pairs during MANUAL flight")
+    parser.add_argument("--record", action="store_true", help="Record (obs, action, fpv 64x64) during MANUAL flight")
+    parser.add_argument("--append", action="store_true", help="Append recorded data to existing flight_data.npz")
+    parser.add_argument("--trial", action="store_true", help="Log timed 6-gate trial outcomes to experiment_results.csv")
+    parser.add_argument(
+        "--condition",
+        choices=["clean", "smoke", "color", "random"],
+        default="clean",
+        help="Mid-flight visual perturbation triggered after clearing Gate 2",
+    )
     parser.add_argument("--weights", type=str, default=None, help="Path to trained PyTorch MLP weights (.pt)")
     parser.add_argument("--alt", type=float, default=1.5, help="Initial hover altitude in meters")
     parser.add_argument("--device", choices=["auto", "cpu", "mps"], default="auto", help="PyTorch inference device")
     return parser.parse_args()
 
 
-def print_banner(env: DroneSimEnv, recording: bool, render_hz: float, policy_hz: float) -> None:
-    print("=" * 64)
-    print("  M4 Mac Neural Drone Simulator")
-    policy_status = (
-        f"trained BC ({env.policy.weights_file.name})"
-        if env.policy.has_trained_weights and env.policy.weights_file is not None
-        else "figure-8 fallback (no drone_policy.pt found)"
-    )
+def print_banner(
+    env: DroneSimEnv,
+    args: argparse.Namespace,
+    perturb: VisualPerturbationManager,
+    fpv_enabled: bool,
+    render_hz: float,
+    policy_hz: float,
+) -> None:
+    if env.policy.uses_vision and env.policy.weights_file is not None:
+        policy_status = f"VISION CNN+MLP ({env.policy.weights_file.name}, camera+IMU only)"
+    elif env.policy.has_trained_weights and env.policy.weights_file is not None:
+        policy_status = f"trained BC state MLP ({env.policy.weights_file.name})"
+    else:
+        policy_status = "figure-8 fallback (no weights found)"
+    rec_text = "OFF"
+    if args.record:
+        mode_lbl = "APPEND" if args.append else "OVERWRITE"
+        fpv_lbl = "+64x64 FPV" if fpv_enabled else "(obs/act only)"
+        rec_text = f"ON ({mode_lbl} flight_data.npz {fpv_lbl})"
+
+    print("=" * 68)
+    print("  M4 Mac Neural Drone Simulator — Gate Course & Perturbation Arena")
     print(f"  PyTorch device : {env.policy.device}")
     print(f"  NEURAL policy  : {policy_status}")
+    print(f"  Condition      : {args.condition} (effective={perturb.effective_condition})")
+    print(f"  Trial logging  : {'ON -> experiment_results.csv' if args.trial else 'OFF'}")
     print(f"  Loop rates     : physics={1.0 / env.dt:.0f} Hz | policy={policy_hz:.0f} Hz | render={render_hz:.0f} Hz")
-    print(f"  Starting mode  : {env.mode} (hover @ {env.hover_alt:.2f}m)")
-    print(f"  Recording      : {'ON -> saves flight_data.npz on exit' if recording else 'OFF'}")
-    print("-" * 64)
+    print(f"  Recording      : {rec_text}")
+    print("-" * 68)
     print("  I/K or W/S     : Forward / Backward (I/J/K/L avoid MuJoCo hotkeys)")
     print("  J/L or A/D     : Left / Right")
     print("  Up / Down      : Climb / Descend")
     print("  Left / Right   : Yaw Left / Right")
     print("  Spacebar       : Toggle MANUAL <-> NEURAL")
-    print("  R              : Reset to hover")
-    print("  Tip: Keep Terminal focused (or use I/J/K/L) so MuJoCo's built-in")
-    print("       viewer hotkeys (W=wireframe, S=hide static geoms) don't fire.")
-    print("=" * 64, flush=True)
+    print("  P              : Toggle visual perturbation manually")
+    print("  R              : Reset to start line & restart timer")
+    print("=" * 68, flush=True)
+
+
+def save_recording(
+    out_path: Path,
+    states_list: list[np.ndarray],
+    actions_list: list[np.ndarray],
+    frames_list: list[np.ndarray],
+    append: bool,
+) -> None:
+    new_states = np.stack(states_list, axis=0).astype(np.float32)
+    new_actions = np.stack(actions_list, axis=0).astype(np.float32)
+    new_frames = np.stack(frames_list, axis=0).astype(np.uint8) if frames_list else None
+
+    if append and out_path.exists():
+        prev = np.load(out_path)
+        old_states = prev["states"].astype(np.float32)
+        old_actions = prev["actions"].astype(np.float32)
+        if old_states.shape[1] == new_states.shape[1]:
+            states_arr = np.concatenate([old_states, new_states], axis=0)
+            actions_arr = np.concatenate([old_actions, new_actions], axis=0)
+            if new_frames is not None and "frames" in prev and prev["frames"].shape[1:] == new_frames.shape[1:]:
+                frames_arr = np.concatenate([prev["frames"].astype(np.uint8), new_frames], axis=0)
+            else:
+                frames_arr = new_frames
+            print(
+                f"Appended {len(new_states)} new samples to {len(old_states)} existing -> "
+                f"{len(states_arr)} total in {out_path}"
+            )
+        else:
+            print(
+                f"Warning: obs_dim mismatch ({old_states.shape[1]} vs {new_states.shape[1]}); "
+                f"overwriting {out_path} with new run."
+            )
+            states_arr, actions_arr, frames_arr = new_states, new_actions, new_frames
+    else:
+        states_arr, actions_arr, frames_arr = new_states, new_actions, new_frames
+        print(f"Saved {len(states_arr)} (state, action) pairs to {out_path}")
+
+    save_kwargs = {"states": states_arr, "actions": actions_arr}
+    if frames_arr is not None:
+        save_kwargs["frames"] = frames_arr
+        print(f"  Included onboard FPV frames: {frames_arr.shape} (uint8)")
+    np.savez_compressed(out_path, **save_kwargs)
 
 
 def main() -> None:
     args = parse_args()
     env = DroneSimEnv(hover_alt=args.alt, weights_path=args.weights, device=args.device)
+    perturb = VisualPerturbationManager(env.model, condition=args.condition)
     kb = KeyboardController(env)
+
+    # Optional 64x64 onboard FPV offscreen renderer (used at 50 Hz for --record or vision_policy.pt)
+    fpv_renderer: mujoco.Renderer | None = None
+    if args.record or env.policy.uses_vision:
+        try:
+            fpv_renderer = mujoco.Renderer(env.model, height=64, width=64)
+        except Exception as exc:
+            print(f"Note: FPV offscreen renderer unavailable ({exc}).", flush=True)
+            fpv_renderer = None
 
     render_hz = 60.0
     render_dt = 1.0 / render_hz
     policy_hz = 50.0
     policy_dt = 1.0 / policy_hz
-    max_catchup_s = 0.05  # prevents spiral-of-death if window stalls
+    max_catchup_s = 0.05
 
     recorded_states: list[np.ndarray] = []
     recorded_actions: list[np.ndarray] = []
+    recorded_frames: list[np.ndarray] = []
 
-    print_banner(env, args.record, render_hz, policy_hz)
+    print_banner(env, args, perturb, fpv_renderer is not None, render_hz, policy_hz)
     kb.start()
 
     try:
         with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
-            # Smooth tracking camera anchored to drone body (allows mouse orbit/zoom)
             drone_id = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "drone")
             if drone_id >= 0:
                 viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
@@ -191,6 +324,8 @@ def main() -> None:
             render_frames_count = 0
             cached_cmd = np.zeros(4, dtype=np.float64)
             last_mode = env.mode
+            trial_logged = False
+            trial_used_neural = env.mode == "NEURAL"
 
             while viewer.is_running():
                 now = time.perf_counter()
@@ -200,34 +335,85 @@ def main() -> None:
 
                 if kb.consume_reset():
                     env.reset(hover_alt=args.alt)
+                    perturb.reset(new_trial=True)
+                    env.course.update_highlights(active_color_override=perturb.active_gate_override)
                     cached_cmd.fill(0.0)
-                    print("\n>>> RESET TO HOVER <<<", flush=True)
+                    trial_logged = False
+                    trial_used_neural = env.mode == "NEURAL"
+                    print(
+                        f"\n>>> RESET TO START | condition={perturb.effective_condition} | mode={env.mode} <<<",
+                        flush=True,
+                    )
 
-                # Reset policy timer immediately on mode switch for instant takeover
+                if kb.consume_perturb_toggle():
+                    state_str = perturb.toggle_manual()
+                    env.course.update_highlights(active_color_override=perturb.active_gate_override)
+                    print(f"\n>>> PERTURBATION TOGGLED: {state_str} <<<", flush=True)
+
                 if env.mode != last_mode:
                     last_mode = env.mode
                     last_policy = now - policy_dt
+                    if env.mode == "NEURAL":
+                        trial_used_neural = True
 
-                # Update high-level command: instant in MANUAL, 50 Hz in NEURAL
+                # Command update: instant in MANUAL, 50 Hz (with 50 Hz FPV render) in NEURAL
                 if env.mode == "MANUAL":
                     cmd = kb.get_command()
                 else:
                     if now - last_policy >= policy_dt:
-                        cached_cmd = env.get_neural_command()
+                        fpv_frame = None
+                        if env.policy.uses_vision and fpv_renderer is not None:
+                            fpv_renderer.update_scene(env.data, camera="fpv")
+                            fpv_frame = fpv_renderer.render()
+                        cached_cmd = env.get_neural_command(fpv_image=fpv_frame)
                         last_policy = now
                     cmd = cached_cmd
 
                 # High-frequency physics substeps (500 Hz)
                 while accumulator >= env.dt:
                     env.step(cmd)
+                    perturb.update(env.dt)
+                    cleared, status = env.course.update(
+                        env.data,
+                        cmd,
+                        env.dt,
+                        active_color_override=perturb.active_gate_override,
+                    )
+                    if cleared:
+                        print(f"\n>>> GATE {env.course.gates_cleared}/6 CLEARED ({env.course.elapsed_s:.2f}s) <<<", flush=True)
+                        # Trigger configured visual perturbation right after passing Gate 2
+                        if env.course.gates_cleared == 2 and not perturb.active:
+                            trig = perturb.trigger()
+                            if trig is not None:
+                                env.course.update_highlights(active_color_override=perturb.active_gate_override)
+                                print(f"\n>>> PERTURBATION TRIGGERED: {trig.upper()} <<<", flush=True)
+
+                    if args.trial and not trial_logged and status in ("COMPLETE", "FAILED"):
+                        pilot_type = "NEURAL" if trial_used_neural else "HUMAN"
+                        log_trial_result(
+                            pilot_type=pilot_type,
+                            condition=args.condition,
+                            effective_condition=perturb.effective_condition,
+                            status=status if status == "COMPLETE" else f"FAILED_{env.course.fail_reason}",
+                            gates_cleared=env.course.gates_cleared,
+                            completion_time_s=env.course.elapsed_s,
+                            collision_count=env.course.collision_count,
+                            mean_action_jerk=env.course.mean_action_jerk,
+                        )
+                        trial_logged = True
+
                     accumulator -= env.dt
                     phys_steps_count += 1
+
+                    # Record at 50 Hz during MANUAL flight
                     if args.record and env.mode == "MANUAL" and (phys_steps_count % 10 == 0):
                         recorded_states.append(env.get_observation())
                         recorded_actions.append(cmd.astype(np.float32))
+                        if fpv_renderer is not None:
+                            fpv_renderer.update_scene(env.data, camera="fpv")
+                            recorded_frames.append(fpv_renderer.render().copy())
 
-                # Decoupled render sync (~60 Hz); never reloads assets or rebuilds user_scn.
-                # Pin visual flags so accidental viewer hotkeys never hide static scenery.
+                # Decoupled render sync (~60 Hz)
                 now = time.perf_counter()
                 if now - last_render >= render_dt:
                     viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_STATIC] = 1
@@ -247,17 +433,18 @@ def main() -> None:
                     actual_phys_hz = phys_steps_count / elapsed_diag
                     actual_fps = render_frames_count / elapsed_diag
                     pos = env.data.qpos[0:3]
+                    pert_tag = f" | pert={perturb.effective_condition}" if perturb.active else ""
                     print(
-                        f"[{env.mode:6s}] phys={actual_phys_hz:5.1f} Hz | fps={actual_fps:4.1f} | "
-                        f"pos=({pos[0]:+5.2f}, {pos[1]:+5.2f}, {pos[2]:4.2f})m | "
-                        f"cmd=({cmd[0]:+4.1f}, {cmd[1]:+4.1f}, {cmd[2]:+4.1f}, {cmd[3]:+4.1f})",
+                        f"[{env.mode:6s}] gates={env.course.gates_cleared}/6 | "
+                        f"t={env.course.elapsed_s:4.1f}s | col={env.course.collision_count} | "
+                        f"phys={actual_phys_hz:5.1f}Hz | fps={actual_fps:4.1f} | "
+                        f"pos=({pos[0]:+5.1f},{pos[1]:+5.1f},{pos[2]:4.1f})m{pert_tag}",
                         flush=True,
                     )
                     phys_steps_count = 0
                     render_frames_count = 0
                     last_diag = now
 
-                # Sleep just enough to avoid spinning a CPU core at 100%
                 next_phys_in = env.dt - accumulator
                 next_render_in = render_dt - (time.perf_counter() - last_render)
                 sleep_for = min(next_phys_in, next_render_in)
@@ -265,16 +452,12 @@ def main() -> None:
                     time.sleep(sleep_for - 0.0002)
     finally:
         kb.stop()
+        if fpv_renderer is not None:
+            fpv_renderer.close()
         print()
         if args.record and recorded_states:
-            states_arr = np.stack(recorded_states, axis=0)
-            actions_arr = np.stack(recorded_actions, axis=0)
             out_path = Path(__file__).resolve().parent / "flight_data.npz"
-            np.savez_compressed(out_path, states=states_arr, actions=actions_arr)
-            print(
-                f"Saved {len(states_arr)} (state, action) pairs to {out_path} "
-                f"(obs_dim={states_arr.shape[1]}, act_dim={actions_arr.shape[1]})"
-            )
+            save_recording(out_path, recorded_states, recorded_actions, recorded_frames, append=args.append)
         elif args.record:
             print("Recording enabled, but no MANUAL frames were captured.")
 

@@ -4,11 +4,11 @@
 
   <statistic center="0 0 1" extent="100"/>
 
-  <!-- zfar=15*100=1500m, fog smoothly fades horizon from 600m to 1400m -->
+  <!-- znear=0.20m, zfar=1500m, fog smoothly fades horizon from 600m to 1400m -->
   <visual>
     <headlight diffuse="0.65 0.65 0.65" ambient="0.38 0.42 0.46" specular="0.12 0.12 0.12"/>
     <rgba haze="0.78 0.85 0.92 1"/>
-    <global azimuth="135" elevation="-22"/>
+    <global azimuth="135" elevation="-22" offwidth="640" offheight="480"/>
     <map znear="0.002" zfar="15.0" fogstart="6.0" fogend="14.0"/>
     <quality offsamples="0" shadowsize="0"/>
   </visual>
@@ -47,7 +47,7 @@
     <!-- Vast 4km x 4km ground plane -->
     <geom name="floor" type="plane" size="2000 2000 0.1" material="grid_mat" condim="3" friction="1 0.005 0.0001"/>
 
-    <!-- Center landing pad marker -->
+    <!-- Start/home landing pad marker -->
     <geom name="home_pad" type="cylinder" size="1.2 0.005" pos="0 0 0.005" rgba="0.95 0.78 0.20 0.95" contype="0" conaffinity="0"/>
 
     <!-- ==================== PERIMETER FENCE (150m x 150m arena) ==================== -->
@@ -66,64 +66,83 @@
     <geom name="tower_sw" type="cylinder" size="2.2 14" pos="-72 -72 14" material="tower_mat" contype="1" conaffinity="1"/>
     <geom name="tower_sw_cap" type="cylinder" size="2.6 1.2" pos="-72 -72 29.2" material="tower_cap" contype="1" conaffinity="1"/>
 
-    <!-- ==================== 5 FLY-THROUGH GATES / ARCHES ==================== -->
-    <!-- Gate 1: straight ahead from spawn (+x) -->
-    <geom name="gate1_l" type="box" size="0.25 0.25 2.4" pos="10 2.6 2.4" material="gate_orange" contype="1" conaffinity="1"/>
-    <geom name="gate1_r" type="box" size="0.25 0.25 2.4" pos="10 -2.6 2.4" material="gate_orange" contype="1" conaffinity="1"/>
-    <geom name="gate1_top" type="box" size="0.3 2.85 0.3" pos="10 0 4.9" material="gate_yellow" contype="1" conaffinity="1"/>
+    <!-- ==================== 6-GATE TIGHTENED S-CURVE COURSE ==================== -->
+    <!-- Inner clear opening: ~1.56m wide x ~1.36m tall (centered around z=1.47m) -->
+    <!-- Each gate: 2 solid vertical posts + solid top crossbar + visual-only highlight panel -->
+    <!-- Gate 1: (10, 0), facing +X -->
+    <geom name="gate1_l" type="box" size="0.15 0.15 1.22" pos="10 0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+    <geom name="gate1_r" type="box" size="0.15 0.15 1.22" pos="10 -0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+    <geom name="gate1_top" type="box" size="0.18 1.08 0.13" pos="10 0 2.28" material="gate_yellow" contype="1" conaffinity="1"/>
+    <geom name="gate1_panel" type="box" size="0.025 0.76 0.68" pos="10 0 1.47" rgba="0.15 0.95 0.45 0.34" contype="0" conaffinity="0"/>
 
-    <!-- Gate 2: downrange right-offset (+x) -->
-    <geom name="gate2_l" type="box" size="0.25 0.25 2.6" pos="26 6.8 2.6" material="gate_orange" contype="1" conaffinity="1"/>
-    <geom name="gate2_r" type="box" size="0.25 0.25 2.6" pos="26 1.2 2.6" material="gate_orange" contype="1" conaffinity="1"/>
-    <geom name="gate2_top" type="box" size="0.3 3.05 0.3" pos="26 4.0 5.3" material="gate_yellow" contype="1" conaffinity="1"/>
+    <!-- Gate 2: (22, 6), facing slightly left (+0.30 rad) -->
+    <body name="gate2_frame" pos="22 6 0" euler="0 0 0.30">
+      <geom name="gate2_l" type="box" size="0.15 0.15 1.22" pos="0 0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate2_r" type="box" size="0.15 0.15 1.22" pos="0 -0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate2_top" type="box" size="0.18 1.08 0.13" pos="0 0 2.28" material="gate_yellow" contype="1" conaffinity="1"/>
+      <geom name="gate2_panel" type="box" size="0.025 0.76 0.68" pos="0 0 1.47" rgba="0.45 0.55 0.70 0.16" contype="0" conaffinity="0"/>
+    </body>
 
-    <!-- Gate 3: north turn (facing y) -->
-    <geom name="gate3_l" type="box" size="0.25 0.25 2.4" pos="9.4 20 2.4" material="gate_yellow" contype="1" conaffinity="1"/>
-    <geom name="gate3_r" type="box" size="0.25 0.25 2.4" pos="14.6 20 2.4" material="gate_yellow" contype="1" conaffinity="1"/>
-    <geom name="gate3_top" type="box" size="2.85 0.3 0.3" pos="12 20 4.9" material="gate_orange" contype="1" conaffinity="1"/>
+    <!-- Gate 3: (35, 11), leveling back toward +X -->
+    <body name="gate3_frame" pos="35 11 0" euler="0 0 -0.15">
+      <geom name="gate3_l" type="box" size="0.15 0.15 1.22" pos="0 0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate3_r" type="box" size="0.15 0.15 1.22" pos="0 -0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate3_top" type="box" size="0.18 1.08 0.13" pos="0 0 2.28" material="gate_yellow" contype="1" conaffinity="1"/>
+      <geom name="gate3_panel" type="box" size="0.025 0.76 0.68" pos="0 0 1.47" rgba="0.45 0.55 0.70 0.16" contype="0" conaffinity="0"/>
+    </body>
 
-    <!-- Gate 4: south turn (facing y) -->
-    <geom name="gate4_l" type="box" size="0.25 0.25 2.8" pos="15.2 -20 2.8" material="gate_orange" contype="1" conaffinity="1"/>
-    <geom name="gate4_r" type="box" size="0.25 0.25 2.8" pos="20.8 -20 2.8" material="gate_orange" contype="1" conaffinity="1"/>
-    <geom name="gate4_top" type="box" size="3.05 0.3 0.3" pos="18 -20 5.7" material="gate_yellow" contype="1" conaffinity="1"/>
+    <!-- Gate 4: (47, 2), curving right (-0.55 rad) -->
+    <body name="gate4_frame" pos="47 2 0" euler="0 0 -0.55">
+      <geom name="gate4_l" type="box" size="0.15 0.15 1.22" pos="0 0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate4_r" type="box" size="0.15 0.15 1.22" pos="0 -0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate4_top" type="box" size="0.18 1.08 0.13" pos="0 0 2.28" material="gate_yellow" contype="1" conaffinity="1"/>
+      <geom name="gate4_panel" type="box" size="0.025 0.76 0.68" pos="0 0 1.47" rgba="0.45 0.55 0.70 0.16" contype="0" conaffinity="0"/>
+    </body>
 
-    <!-- Gate 5: west return straight (-x) -->
-    <geom name="gate5_l" type="box" size="0.25 0.25 2.5" pos="-18 2.8 2.5" material="gate_yellow" contype="1" conaffinity="1"/>
-    <geom name="gate5_r" type="box" size="0.25 0.25 2.5" pos="-18 -2.8 2.5" material="gate_yellow" contype="1" conaffinity="1"/>
-    <geom name="gate5_top" type="box" size="0.3 3.05 0.3" pos="-18 0 5.1" material="gate_orange" contype="1" conaffinity="1"/>
+    <!-- Gate 5: (56, -10), curving back left (-0.25 rad) -->
+    <body name="gate5_frame" pos="56 -10 0" euler="0 0 -0.25">
+      <geom name="gate5_l" type="box" size="0.15 0.15 1.22" pos="0 0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate5_r" type="box" size="0.15 0.15 1.22" pos="0 -0.93 1.22" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate5_top" type="box" size="0.18 1.08 0.13" pos="0 0 2.28" material="gate_yellow" contype="1" conaffinity="1"/>
+      <geom name="gate5_panel" type="box" size="0.025 0.76 0.68" pos="0 0 1.47" rgba="0.45 0.55 0.70 0.16" contype="0" conaffinity="0"/>
+    </body>
 
-    <!-- ==================== BUILDINGS, BLOCKS & PILLARS (22 geoms) ==================== -->
-    <!-- Inner ring reference pillars -->
-    <geom name="pillar_1" type="cylinder" size="0.9 3.5" pos="6 10 3.5" material="bldg_terra" contype="1" conaffinity="1"/>
-    <geom name="pillar_2" type="cylinder" size="0.9 4.5" pos="6 -10 4.5" material="bldg_steel" contype="1" conaffinity="1"/>
-    <geom name="pillar_3" type="cylinder" size="1.0 3.0" pos="-8 11 3.0" material="bldg_sage" contype="1" conaffinity="1"/>
-    <geom name="pillar_4" type="cylinder" size="1.0 4.0" pos="-8 -11 4.0" material="bldg_sand" contype="1" conaffinity="1"/>
+    <!-- Gate 6: (66, -4), finish gate facing +X -->
+    <body name="gate6_frame" pos="66 -4 0" euler="0 0 0.25">
+      <geom name="gate6_l" type="box" size="0.15 0.15 1.25" pos="0 0.96 1.25" material="gate_yellow" contype="1" conaffinity="1"/>
+      <geom name="gate6_r" type="box" size="0.15 0.15 1.25" pos="0 -0.96 1.25" material="gate_yellow" contype="1" conaffinity="1"/>
+      <geom name="gate6_top" type="box" size="0.18 1.11 0.13" pos="0 0 2.34" material="gate_orange" contype="1" conaffinity="1"/>
+      <geom name="gate6_panel" type="box" size="0.025 0.79 0.70" pos="0 0 1.50" rgba="0.45 0.55 0.70 0.16" contype="0" conaffinity="0"/>
+    </body>
 
-    <!-- Northeast quadrant -->
-    <geom name="bldg_ne1" type="box" size="3.5 3.5 6.0" pos="36 22 6.0" material="bldg_slate" contype="1" conaffinity="1"/>
-    <geom name="bldg_ne2" type="box" size="4.5 2.8 9.0" pos="48 40 9.0" material="bldg_steel" contype="1" conaffinity="1"/>
-    <geom name="bldg_ne3" type="cylinder" size="2.4 7.5" pos="28 46 7.5" material="bldg_terra" contype="1" conaffinity="1"/>
-    <geom name="bldg_ne4" type="box" size="5.0 4.0 4.0" pos="56 14 4.0" material="bldg_sand" contype="1" conaffinity="1"/>
+    <!-- ==================== BUILDINGS, BLOCKS & PILLARS (kept clear of S-curve) ==================== -->
+    <geom name="pillar_1" type="cylinder" size="1.0 3.8" pos="8 12 3.8" material="bldg_terra" contype="1" conaffinity="1"/>
+    <geom name="pillar_2" type="cylinder" size="1.0 4.5" pos="8 -12 4.5" material="bldg_steel" contype="1" conaffinity="1"/>
+    <geom name="pillar_3" type="cylinder" size="1.1 3.2" pos="-10 12 3.2" material="bldg_sage" contype="1" conaffinity="1"/>
+    <geom name="pillar_4" type="cylinder" size="1.1 4.2" pos="-10 -12 4.2" material="bldg_sand" contype="1" conaffinity="1"/>
+    <geom name="pillar_5" type="cylinder" size="1.2 5.0" pos="24 -8 5.0" material="bldg_slate" contype="1" conaffinity="1"/>
+    <geom name="pillar_6" type="cylinder" size="1.2 5.5" pos="40 24 5.5" material="bldg_terra" contype="1" conaffinity="1"/>
 
-    <!-- Northwest quadrant -->
+    <geom name="bldg_ne1" type="box" size="3.5 3.5 6.0" pos="30 34 6.0" material="bldg_slate" contype="1" conaffinity="1"/>
+    <geom name="bldg_ne2" type="box" size="4.5 2.8 9.0" pos="52 40 9.0" material="bldg_steel" contype="1" conaffinity="1"/>
+    <geom name="bldg_ne3" type="cylinder" size="2.4 7.5" pos="22 48 7.5" material="bldg_terra" contype="1" conaffinity="1"/>
+    <geom name="bldg_ne4" type="box" size="4.0 3.5 5.0" pos="60 22 5.0" material="bldg_sand" contype="1" conaffinity="1"/>
+
     <geom name="bldg_nw1" type="box" size="4.0 4.0 7.0" pos="-34 26 7.0" material="bldg_sage" contype="1" conaffinity="1"/>
     <geom name="bldg_nw2" type="box" size="3.0 5.5 11.0" pos="-50 44 11.0" material="bldg_slate" contype="1" conaffinity="1"/>
     <geom name="bldg_nw3" type="cylinder" size="2.6 5.5" pos="-24 52 5.5" material="bldg_steel" contype="1" conaffinity="1"/>
     <geom name="bldg_nw4" type="box" size="3.8 3.2 4.5" pos="-54 12 4.5" material="bldg_terra" contype="1" conaffinity="1"/>
 
-    <!-- Southeast quadrant -->
-    <geom name="bldg_se1" type="box" size="4.2 3.4 8.0" pos="38 -26 8.0" material="bldg_sand" contype="1" conaffinity="1"/>
+    <geom name="bldg_se1" type="box" size="4.2 3.4 8.0" pos="36 -30 8.0" material="bldg_sand" contype="1" conaffinity="1"/>
     <geom name="bldg_se2" type="box" size="3.2 3.2 12.0" pos="52 -46 12.0" material="bldg_terra" contype="1" conaffinity="1"/>
-    <geom name="bldg_se3" type="cylinder" size="2.2 6.0" pos="26 -50 6.0" material="bldg_sage" contype="1" conaffinity="1"/>
-    <geom name="bldg_se4" type="box" size="5.0 2.5 5.0" pos="56 -14 5.0" material="bldg_slate" contype="1" conaffinity="1"/>
+    <geom name="bldg_se3" type="cylinder" size="2.2 6.0" pos="24 -50 6.0" material="bldg_sage" contype="1" conaffinity="1"/>
+    <geom name="bldg_se4" type="box" size="4.5 2.5 6.0" pos="60 -28 6.0" material="bldg_slate" contype="1" conaffinity="1"/>
 
-    <!-- Southwest quadrant -->
     <geom name="bldg_sw1" type="box" size="3.6 4.8 6.5" pos="-34 -24 6.5" material="bldg_steel" contype="1" conaffinity="1"/>
     <geom name="bldg_sw2" type="box" size="4.4 4.4 10.5" pos="-48 -46 10.5" material="bldg_sand" contype="1" conaffinity="1"/>
     <geom name="bldg_sw3" type="cylinder" size="2.5 8.0" pos="-22 -50 8.0" material="bldg_terra" contype="1" conaffinity="1"/>
     <geom name="bldg_sw4" type="box" size="3.5 3.5 4.8" pos="-56 -12 4.8" material="bldg_sage" contype="1" conaffinity="1"/>
 
-    <!-- Far axis landmarks -->
     <geom name="bldg_n_axis" type="box" size="6.0 2.5 5.5" pos="0 56 5.5" material="bldg_slate" contype="1" conaffinity="1"/>
     <geom name="bldg_s_axis" type="box" size="5.5 2.5 6.5" pos="0 -56 6.5" material="bldg_steel" contype="1" conaffinity="1"/>
 
@@ -134,13 +153,13 @@
 
       <camera name="chase" pos="-3.0 0.0 1.1" xyaxes="0 -1 0 0.32 0 0.95" mode="trackcom" fovy="58"/>
       <camera name="overhead" pos="0 0 6.5" xyaxes="1 0 0 0 1 0" mode="trackcom" fovy="60"/>
+      <!-- Forward-facing onboard FPV camera for vision-based policy -->
+      <camera name="fpv" pos="0.12 0 0.02" xyaxes="0 -1 0 0 0 1" fovy="75"/>
 
-      <!-- Central chassis -->
       <geom name="chassis" type="box" size="0.11 0.08 0.032" material="body_mat"/>
       <geom name="nose_marker" type="box" size="0.035 0.04 0.015" pos="0.125 0 0.01" material="front_mat" contype="0" conaffinity="0"/>
       <geom name="tail_marker" type="box" size="0.025 0.035 0.012" pos="-0.12 0 0.01" material="rear_mat" contype="0" conaffinity="0"/>
 
-      <!-- Landing skids -->
       <geom name="skid_l" type="capsule" fromto="-0.13 0.09 -0.08 0.13 0.09 -0.08" size="0.008" material="arm_mat"/>
       <geom name="skid_r" type="capsule" fromto="-0.13 -0.09 -0.08 0.13 -0.09 -0.08" size="0.008" material="arm_mat"/>
       <geom name="strut_fl" type="capsule" fromto="0.07 0.06 -0.02 0.07 0.09 -0.08" size="0.006" material="arm_mat"/>
@@ -148,13 +167,11 @@
       <geom name="strut_fr" type="capsule" fromto="0.07 -0.06 -0.02 0.07 -0.09 -0.08" size="0.006" material="arm_mat"/>
       <geom name="strut_rr" type="capsule" fromto="-0.07 -0.06 -0.02 -0.07 -0.09 -0.08" size="0.006" material="arm_mat"/>
 
-      <!-- X-configuration arms (arm offsets: +-0.16 in x, +-0.16 in y) -->
       <geom name="arm_fl" type="capsule" fromto="0 0 0 0.16 0.16 0" size="0.011" material="front_mat"/>
       <geom name="arm_fr" type="capsule" fromto="0 0 0 0.16 -0.16 0" size="0.011" material="front_mat"/>
       <geom name="arm_rl" type="capsule" fromto="0 0 0 -0.16 0.16 0" size="0.011" material="rear_mat"/>
       <geom name="arm_rr" type="capsule" fromto="0 0 0 -0.16 -0.16 0" size="0.011" material="rear_mat"/>
 
-      <!-- Motor housings & rotor discs -->
       <geom name="hub_fl" type="cylinder" pos="0.16 0.16 0.015" size="0.022 0.015" material="body_mat" contype="0" conaffinity="0"/>
       <geom name="prop_fl" type="cylinder" pos="0.16 0.16 0.032" size="0.095 0.003" material="prop_cw_mat" contype="0" conaffinity="0"/>
       <site name="motor_fl" pos="0.16 0.16 0.02" size="0.01" rgba="1 0 0 0"/>
@@ -171,7 +188,6 @@
       <geom name="prop_rr" type="cylinder" pos="-0.16 -0.16 0.032" size="0.095 0.003" material="prop_cw_mat" contype="0" conaffinity="0"/>
       <site name="motor_rr" pos="-0.16 -0.16 0.02" size="0.01" rgba="1 0 0 0"/>
 
-      <!-- IMU site -->
       <site name="imu" pos="0 0 0" size="0.005" rgba="0 1 0 0"/>
     </body>
   </worldbody>

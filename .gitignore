@@ -5,11 +5,13 @@
 __pycache__/
 *.py[cod]
 
-# Recorded flight data & trained checkpoints
-flight_data.npz
-drone_policy.pt
+# Large recorded datasets & scratch folders
+*.npz
 recordings/
 checkpoints/
 
 # macOS metadata
 .DS_Store
+
+# Note: small trained checkpoints (<25 MB) like drone_policy.pt, vision_policy.pt,
+# teacher_ppo.zip, and experiment_results.csv are intentionally tracked.
