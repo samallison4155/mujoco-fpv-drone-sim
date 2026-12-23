@@ -10,13 +10,17 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 
 import gymnasium as gym
 from gymnasium import spaces
+import mujoco
 import numpy as np
 from stable_baselines3 import PPO
+import torch
 
+from controller import quat_to_euler
 from sim_env import DroneSimEnv
 
 
@@ -25,10 +29,12 @@ class GateCourseGymEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
-    def __init__(self, max_steps: int = 1200, substeps: int = 10, randomize_reset: bool = True) -> None:
+    def __init__(self, max_steps: int | None = None, substeps: int = 10, randomize_reset: bool = True) -> None:
         super().__init__()
-        self.sim = DroneSimEnv(hover_alt=1.47)
-        self.max_steps = max_steps
+        self.sim = DroneSimEnv(hover_alt=1.5, device="cpu")
+        self.max_steps = max_steps if max_steps is not None else math.ceil(
+            self.sim.course.MAX_TRIAL_TIME_S / (self.sim.dt * substeps)
+        )
         self.substeps = substeps
         self.randomize_reset = randomize_reset
         self.steps = 0
@@ -44,7 +50,7 @@ class GateCourseGymEnv(gym.Env):
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)
-        self.sim.reset(hover_alt=1.47)
+        self.sim.reset()
         if self.randomize_reset:
             # Small start-line randomization improves generalization & recovery
             self.sim.data.qpos[0] += float(self.np_random.uniform(-0.8, 0.8))
@@ -53,6 +59,7 @@ class GateCourseGymEnv(gym.Env):
             yaw = float(self.np_random.uniform(-0.20, 0.20))
             self.sim.data.qpos[3:7] = [np.cos(yaw / 2.0), 0.0, 0.0, np.sin(yaw / 2.0)]
             self.sim.controller.target_z = float(self.sim.data.qpos[2])
+            mujoco.mj_forward(self.sim.model, self.sim.data)
 
         self.steps = 0
         self._prev_action.fill(0.0)
@@ -62,30 +69,26 @@ class GateCourseGymEnv(gym.Env):
 
     def step(self, action: np.ndarray):
         cmd = np.asarray(action, dtype=np.float64)
-        cleared_any = False
         status = "ACTIVE"
+        target_before = self.sim.course.active_waypoint
+        gates_before = self.sim.course.gates_cleared
         col_before = self.sim.course.collision_count
 
         for _ in range(self.substeps):
             self.sim.step(cmd)
-            cleared, status = self.sim.course.update(self.sim.data, cmd, self.sim.dt)
-            if cleared:
-                cleared_any = True
+            _, status = self.sim.course.update(self.sim.data, cmd, self.sim.dt)
             if status != "ACTIVE":
                 break
 
         self.steps += 1
         obs = self.sim.get_observation()
         pos = self.sim.data.qpos[0:3]
-        curr_dist = float(np.linalg.norm(self.sim.course.active_waypoint - pos))
 
-        # Dense progress reward + strong gate-clear bonus + smoothness/collision penalties
-        progress = self._prev_dist - curr_dist
-        reward = 2.0 * progress - 0.02 * float(np.linalg.norm(action - self._prev_action))
-        if cleared_any:
-            reward += 25.0
-            # Re-anchor distance to the newly active gate
-            curr_dist = float(np.linalg.norm(self.sim.course.active_waypoint - pos))
+        # Measure progress against the same gate on both ends of this step.
+        progress = self._prev_dist - float(np.linalg.norm(target_before - pos))
+        crossed = self.sim.course.gates_cleared - gates_before
+        reward = 2.0 * progress + 25.0 * crossed
+        reward -= 0.02 * float(np.linalg.norm(action - self._prev_action))
         if self.sim.course.collision_count > col_before:
             reward -= 6.0
 
@@ -100,10 +103,28 @@ class GateCourseGymEnv(gym.Env):
         elif self.steps >= self.max_steps:
             truncated = True
 
-        self._prev_dist = curr_dist
+        self._prev_dist = float(np.linalg.norm(self.sim.course.active_waypoint - pos))
         self._prev_action = np.asarray(action, dtype=np.float32).copy()
         info = {"gates_cleared": self.sim.course.gates_cleared, "status": status}
         return obs, float(reward), terminated, truncated, info
+
+    def demonstration_action(self, speed: float = 2.4) -> np.ndarray:
+        """Fly toward the active gate center using privileged state for training demos."""
+        pos, quat, _, _ = self.sim.get_state()
+        yaw = quat_to_euler(quat)[2]
+        delta = self.sim.course.active_waypoint - pos
+        cy, sy = np.cos(yaw), np.sin(yaw)
+        forward = cy * delta[0] + sy * delta[1]
+        lateral = -sy * delta[0] + cy * delta[1]
+        distance = np.hypot(forward, lateral)
+        heading_error = np.arctan2(lateral, forward)
+        cmd = np.array([
+            speed * forward / max(0.55, distance),
+            speed * lateral / max(0.55, distance),
+            1.6 * delta[2],
+            2.0 * heading_error * min(1.0, distance / 1.5),
+        ], dtype=np.float32)
+        return np.clip(cmd, self.action_space.low, self.action_space.high)
 
 
 def parse_args() -> argparse.Namespace:
@@ -111,12 +132,51 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--timesteps", type=int, default=120_000, help="Total PPO training timesteps")
     parser.add_argument("--out", type=str, default="teacher_ppo.zip", help="Output SB3 zip path")
     parser.add_argument("--device", type=str, default="cpu", help="SB3 device (cpu is fastest for small MLP PPO)")
+    parser.add_argument("--demo-episodes", type=int, default=32, help="Demonstration flights for supervised warm-start")
+    parser.add_argument("--seed", type=int, default=42, help="Training seed")
     return parser.parse_args()
+
+
+def warm_start(model: PPO, env: GateCourseGymEnv, episodes: int, seed: int) -> None:
+    """Teach the actor to center on the gates before PPO starts exploring."""
+    rng = np.random.default_rng(seed)
+    observations, actions = [], []
+    for episode in range(episodes):
+        obs, _ = env.reset(seed=seed + episode)
+        speed = rng.uniform(2.0, 2.7)
+        done = False
+        while not done:
+            target = env.demonstration_action(speed)
+            observations.append(obs)
+            actions.append(target)
+            # Hold a small disturbance long enough to collect recovery examples.
+            if env.steps % 30 == 0:
+                drift = rng.normal(0.0, [0.12, 0.30, 0.10, 0.18])
+            command = np.clip(target + drift, env.action_space.low, env.action_space.high)
+            obs, _, terminated, truncated, _ = env.step(command)
+            done = terminated or truncated
+
+    obs_tensor = torch.as_tensor(np.stack(observations), device=model.device)
+    action_tensor = torch.as_tensor(np.stack(actions), device=model.device)
+    optimizer = torch.optim.Adam(model.policy.parameters(), lr=1e-3)
+    for epoch in range(1, 41):
+        batches = np.array_split(rng.permutation(len(obs_tensor)), math.ceil(len(obs_tensor) / 512))
+        for batch in batches:
+            obs_batch = obs_tensor[batch]
+            features = model.policy.extract_features(obs_batch)
+            latent = model.policy.mlp_extractor.forward_actor(features)
+            prediction = model.policy.action_net(latent)
+            loss = torch.nn.functional.mse_loss(prediction, action_tensor[batch])
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            optimizer.step()
+        if epoch % 10 == 0:
+            print(f"Demonstration epoch {epoch}/40, batch MSE {loss.item():.5f}", flush=True)
 
 
 def main() -> None:
     args = parse_args()
-    env = GateCourseGymEnv(max_steps=1200, substeps=10, randomize_reset=True)
+    env = GateCourseGymEnv()
     model = PPO(
         "MlpPolicy",
         env,
@@ -129,9 +189,15 @@ def main() -> None:
         clip_range=0.2,
         verbose=1,
         device=args.device,
+        seed=args.seed,
+        policy_kwargs={"log_std_init": -2.0} if args.demo_episodes else None,
     )
-    print(f"Training PPO teacher for {args.timesteps} timesteps on device={args.device}...")
-    model.learn(total_timesteps=args.timesteps)
+    if args.demo_episodes:
+        print(f"Warm-starting from {args.demo_episodes} demonstration flights on device={args.device}...", flush=True)
+        warm_start(model, env, args.demo_episodes, args.seed)
+    if args.timesteps:
+        print(f"Training PPO teacher for {args.timesteps} timesteps on device={args.device}...", flush=True)
+        model.learn(total_timesteps=args.timesteps)
     out_path = Path(args.out)
     model.save(str(out_path))
     print(f"Saved trained teacher policy to {out_path}")

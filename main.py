@@ -7,7 +7,7 @@ Controls:
   Up / Down      : Climb / Descend
   Left / Right   : Yaw Left / Right
   Spacebar       : Toggle MANUAL <-> NEURAL (autonomous) mode
-  P              : Toggle visual perturbation (smoke / color shift) manually
+  P              : Toggle visual perturbation when enabled
   R              : Reset drone to start line (and start new timed trial in --trial mode)
 """
 
@@ -185,7 +185,11 @@ def parse_args() -> argparse.Namespace:
         "--condition",
         choices=["clean", "smoke", "color", "random"],
         default="clean",
-        help="Mid-flight visual perturbation triggered after clearing Gate 2",
+        help="Visual condition after Gate 2 when perturbations are enabled",
+    )
+    parser.add_argument(
+        "--enable-perturbations", action="store_true",
+        help="Enable smoke and color shift for this run, including the P key",
     )
     parser.add_argument("--weights", type=str, default=None, help="Path to trained PyTorch MLP weights (.pt)")
     parser.add_argument("--alt", type=float, default=1.5, help="Initial hover altitude in meters")
@@ -217,7 +221,8 @@ def print_banner(
     print("  M4 Mac Neural Drone Simulator — Gate Course & Perturbation Arena")
     print(f"  PyTorch device : {env.policy.device}")
     print(f"  NEURAL policy  : {policy_status}")
-    print(f"  Condition      : {args.condition} (effective={perturb.effective_condition})")
+    effects = perturb.effective_condition if args.enable_perturbations else "clean (effects disabled)"
+    print(f"  Condition      : {effects}")
     print(f"  Trial logging  : {'ON -> experiment_results.csv' if args.trial else 'OFF'}")
     print(f"  Loop rates     : physics={1.0 / env.dt:.0f} Hz | policy={policy_hz:.0f} Hz | render={render_hz:.0f} Hz")
     print(f"  Recording      : {rec_text}")
@@ -227,7 +232,8 @@ def print_banner(
     print("  Up / Down      : Climb / Descend")
     print("  Left / Right   : Yaw Left / Right")
     print("  Spacebar       : Toggle MANUAL <-> NEURAL")
-    print("  P              : Toggle visual perturbation manually")
+    if args.enable_perturbations:
+        print("  P              : Toggle visual perturbation manually")
     print("  R              : Reset to start line & restart timer")
     print("=" * 68, flush=True)
 
@@ -277,6 +283,8 @@ def save_recording(
 
 def main() -> None:
     args = parse_args()
+    if not args.enable_perturbations:
+        args.condition = "clean"
     env = DroneSimEnv(hover_alt=args.alt, weights_path=args.weights, device=args.device)
     perturb = VisualPerturbationManager(env.model, condition=args.condition)
     kb = KeyboardController(env)
@@ -293,7 +301,7 @@ def main() -> None:
     render_hz = 60.0
     render_dt = 1.0 / render_hz
     policy_hz = 50.0
-    policy_dt = 1.0 / policy_hz
+    steps_per_command = round(1.0 / (policy_hz * env.dt))
     max_catchup_s = 0.05
 
     recorded_states: list[np.ndarray] = []
@@ -316,13 +324,13 @@ def main() -> None:
             now = time.perf_counter()
             last_wall = now
             last_render = now
-            last_policy = now
             last_diag = now
             accumulator = 0.0
 
             phys_steps_count = 0
             render_frames_count = 0
             cached_cmd = np.zeros(4, dtype=np.float64)
+            command_steps_left = 0
             last_mode = env.mode
             trial_logged = False
             trial_used_neural = env.mode == "NEURAL"
@@ -338,6 +346,7 @@ def main() -> None:
                     perturb.reset(new_trial=True)
                     env.course.update_highlights(active_color_override=perturb.active_gate_override)
                     cached_cmd.fill(0.0)
+                    command_steps_left = 0
                     trial_logged = False
                     trial_used_neural = env.mode == "NEURAL"
                     print(
@@ -345,32 +354,33 @@ def main() -> None:
                         flush=True,
                     )
 
-                if kb.consume_perturb_toggle():
+                if kb.consume_perturb_toggle() and args.enable_perturbations:
                     state_str = perturb.toggle_manual()
                     env.course.update_highlights(active_color_override=perturb.active_gate_override)
                     print(f"\n>>> PERTURBATION TOGGLED: {state_str} <<<", flush=True)
 
-                if env.mode != last_mode:
-                    last_mode = env.mode
-                    last_policy = now - policy_dt
-                    if env.mode == "NEURAL":
+                mode = env.mode
+                if mode != last_mode:
+                    last_mode = mode
+                    command_steps_left = 0
+                    if mode == "NEURAL":
                         trial_used_neural = True
 
-                # Command update: instant in MANUAL, 50 Hz (with 50 Hz FPV render) in NEURAL
-                if env.mode == "MANUAL":
+                if mode == "MANUAL":
                     cmd = kb.get_command()
-                else:
-                    if now - last_policy >= policy_dt:
-                        fpv_frame = None
-                        if env.policy.uses_vision and fpv_renderer is not None:
-                            fpv_renderer.update_scene(env.data, camera="fpv")
-                            fpv_frame = fpv_renderer.render()
-                        cached_cmd = env.get_neural_command(fpv_image=fpv_frame)
-                        last_policy = now
-                    cmd = cached_cmd
 
                 # High-frequency physics substeps (500 Hz)
                 while accumulator >= env.dt:
+                    if mode == "NEURAL":
+                        if command_steps_left == 0:
+                            fpv_frame = None
+                            if env.policy.uses_vision and fpv_renderer is not None:
+                                fpv_renderer.update_scene(env.data, camera="fpv")
+                                fpv_frame = fpv_renderer.render()
+                            cached_cmd = env.get_neural_command(fpv_image=fpv_frame)
+                            command_steps_left = steps_per_command
+                        cmd = cached_cmd
+                        command_steps_left -= 1
                     env.step(cmd)
                     perturb.update(env.dt)
                     cleared, status = env.course.update(
